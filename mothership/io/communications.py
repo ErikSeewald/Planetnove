@@ -150,12 +150,20 @@ class Communications:
         # Async so that we don't break the async socket update thread
         self.tank_disconnect_async_due = True
 
+        # But still make sure that we are not stuck waiting for a socket recv
+        # and never actually reach async_tank_disconnect -> shutdown socket if needed
+        tank_socket = self.tank_socket
+        if tank_socket is not None:
+            try:
+                tank_socket.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+
     def _async_tank_disconnect(self):
         """
         Disconnects the tank socket. Only to be called by the asynchronous socket update function.
         """
 
-        self.tank_socket.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack('ii', 1, 0))
         self.handle_tank_lost_event()
         self.tank_disconnect_async_due = False
 
