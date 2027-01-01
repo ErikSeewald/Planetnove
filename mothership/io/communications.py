@@ -31,6 +31,7 @@ class Communications:
     tank_socket: Optional[socket]
     tank_address: Optional[Any]
     last_msg_to_tank: Optional[dict]
+    last_non_planet_msg_to_tank: Optional[dict] # Ignores internal planet response
 
     # Threading
     unprocessed_tank_messages = deque[dict]
@@ -57,6 +58,7 @@ class Communications:
         self.tank_socket = None
         self.tank_address = None
         self.last_msg_to_tank = None
+        self.last_non_planet_msg_to_tank = None
 
         # Threading
         self.unprocessed_tank_messages = deque()
@@ -81,6 +83,7 @@ class Communications:
 
         self.logger.log(f"Setting up server with ip: '{self.server_ip}' on port '{self.server_port}'...")
         self.server_socket = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        self.server_socket.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         self.server_socket.bind((self.server_ip, self.server_port))
         self.server_socket.listen(1)
         self.server_socket.settimeout(2)
@@ -226,7 +229,8 @@ class Communications:
 
     def send_msg_to_tank(self, message: dict):
         """
-        Sends the given message to the tank client, logs it, and saves it to the last_msg_to_tank variable.
+        Sends the given message to the tank client, logs it, and saves it to the last_msg_to_tank
+        and last_non_planet_msg_to_tank variables.
         """
 
         try:
@@ -238,6 +242,8 @@ class Communications:
 
         self.logger.log(f"Sent message to tank: {message}")
         self.last_msg_to_tank = message
+        if message['type'] != 'internal_planet_response':
+            self.last_non_planet_msg_to_tank = message
 
     def handle_tank_message(self, message: dict) -> list[UpdateEvent]:
         """
@@ -279,6 +285,11 @@ class Communications:
 
     def handle_tank_internal_planet(self, message: dict) -> list[UpdateEvent]:
         self.logger.log(f"Processing tank internal planet message")
+
+        # Send a full ack response because the internal planet message can be split into multiple receives.
+        # The tank should wait until the entire message is acknowledged.
+        self.send_msg_to_tank({"type": "internal_planet_response"})
+
         return [
             TankPlanetUpdate(planet=Planet.from_dict(message['planet']), cur_node=message['cur_node'],
                              target_node=message['target_node'],
@@ -292,10 +303,12 @@ class Communications:
         node information or an error message if the tank was not previously approved for departure.
         """
 
-        last_message_was_approval = (self.last_msg_to_tank['type'] == "path_chosen_response"
-                                     and self.last_msg_to_tank['request_response']['is_approved'])
+        last_msg = self.last_non_planet_msg_to_tank # internal_planet_response does not matter here
 
-        last_message_was_path_blocked = self.last_msg_to_tank['type'] == "path_blocked_response"
+        last_message_was_approval = (last_msg['type'] == "path_chosen_response"
+                                     and last_msg['request_response']['is_approved'])
+
+        last_message_was_path_blocked = last_msg['type'] == "path_blocked_response"
 
         if (last_message_was_approval or last_message_was_path_blocked or
                 not self.planet_manager.tank.reached_first_node):

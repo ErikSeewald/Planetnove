@@ -140,6 +140,12 @@ class TankClient:
         }
         self.send_message(message)
 
+        # Wait for acknowledgement by the mothership. This is needed because the message can be split into multiple receives.
+        response = None
+        while response is None:
+            self.logger.log("Waiting for internal_planet_response...")
+            response = self.get_response_of_type("internal_planet_response")
+
     def send_finished_exploring(self):
         self.send_message({"type": "finished_exploring"})
 
